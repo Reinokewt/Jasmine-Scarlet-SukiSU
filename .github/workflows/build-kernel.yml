@@ -137,7 +137,7 @@ jobs:
         run: |
           set -e
 
-          URL="https://git.nya.shirkneko.top:20003/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh"
+          URL="https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/4bec532dd447e2852aa8932afa768255350c103a/kernel/setup.sh"
 
           curl -fLSs \
             --connect-timeout 30 \
