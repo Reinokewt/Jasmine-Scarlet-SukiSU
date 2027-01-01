@@ -76,6 +76,13 @@ jobs:
             cpio \
             rsync
 
+          # Ubuntu packages expose the versioned linker as ld.lld-18, while
+          # this Linux 4.19 tree probes the unversioned ld.lld during syncconfig.
+          LLD_BIN="$(command -v ld.lld-18)"
+          test -x "$LLD_BIN"
+          sudo ln -sf "$LLD_BIN" /usr/local/bin/ld.lld
+          command -v ld.lld
+          ld.lld --version
           clang-18 --version
 
       # =====================================
