@@ -31,7 +31,7 @@ jobs:
     env:
       KERNEL_REPO: https://github.com/Atom-X-Devs/scarlet_xiaomi_sdm660.git
       KERNEL_BRANCH: ${{ github.event.inputs.kernel_branch || 'a13/dynamic' }}
-      DEFCONFIG: wayne-oss-perf_defconfig
+      DEFCONFIG: vendor/wayne-oss-perf_defconfig
       ARCH: arm64
       SUBARCH: arm64
 
@@ -129,22 +129,19 @@ jobs:
       - name: Verify OSS defconfig
         working-directory: kernel
         run: |
-          set -e
+         set -e
 
-          CONFIG="arch/arm64/configs/$DEFCONFIG"
+         CONFIG="arch/arm64/configs/$DEFCONFIG"
 
-          echo "Checking: $CONFIG"
+         echo "Checking: $CONFIG"
 
-          if [ ! -f "$CONFIG" ]; then
-            echo "::error::OSS defconfig not found."
+         if [ ! -f "$CONFIG" ]; then
+           echo "::error::OSS defconfig not found."
 
-            echo "Available SDM660 configs:"
+           find arch/arm64/configs -type f \
+             -iname '*wayne*' | sort
 
-            find arch/arm64/configs -type f \
-              | grep -Ei 'wayne|jasmine|sdm660|oss' \
-              | sort || true
-
-            exit 1
+           exit 1
           fi
 
           echo "OSS defconfig verified."
