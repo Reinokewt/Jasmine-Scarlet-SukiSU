@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euxo pipefail
           curl -fL --retry 3 --connect-timeout 20 \
-            "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" \
+            "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/4bec532dd447e2852aa8932afa768255350c103a/kernel/setup.sh" \
             -o /tmp/sukisu-setup.sh
           test -s /tmp/sukisu-setup.sh
           bash /tmp/sukisu-setup.sh builtin
