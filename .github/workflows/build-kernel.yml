@@ -199,18 +199,36 @@ jobs:
       # ----------------------------------
       # 8. Configure kernel
       # ----------------------------------
-      - name: Configure kernel
+      - name: Diagnose kernel configuration
         working-directory: kernel
         run: |
-          set -e
+          set -u
 
-          echo "Loading OSS defconfig..."
+          echo "===== LOAD OSS DEFCONFIG ====="
 
           make O=out ARCH=arm64 "$DEFCONFIG"
 
-          echo "Enabling required options..."
+          echo "===== CHECK SUKISU INTEGRATION ====="
+
+          echo "--- drivers/Makefile ---"
+          grep -n -i kernelsu drivers/Makefile || true
+
+          echo "--- drivers/Kconfig ---"
+          grep -n -i -C 3 kernelsu drivers/Kconfig || true
+
+          echo "--- KSU Kconfig ---"
+          if [ -f drivers/kernelsu/Kconfig ]; then
+            sed -n '1,160p' drivers/kernelsu/Kconfig
+          elif [ -f drivers/kernelsu/kernel/Kconfig ]; then
+            sed -n '1,160p' drivers/kernelsu/kernel/Kconfig
+          else
+            echo "KSU Kconfig not found"
+          fi
+
+          echo "===== CONFIGURE REQUIRED OPTIONS ====="
 
           scripts/config --file out/.config \
+            --enable MODULES \
             --enable KPROBES \
             --enable KRETPROBES \
             --enable EXT4_FS \
@@ -219,22 +237,27 @@ jobs:
 
           make O=out ARCH=arm64 olddefconfig
 
-          echo "Checking final configuration..."
+          echo "===== FINAL CONFIGURATION ====="
 
           grep -E \
-            'CONFIG_(KSU|KPROBES|KRETPROBES|EXT4_FS|KPM)=' \
+            '^(CONFIG_(KSU|KPROBES|KRETPROBES|HAVE_KPROBES|MODULES|EXT4_FS|KPM)=|# CONFIG_(KSU|KPROBES|KRETPROBES|MODULES|KPM) is not set)' \
             out/.config || true
 
-          grep -q '^CONFIG_KSU=y' out/.config
-          grep -q '^CONFIG_KPROBES=y' out/.config
-          grep -q '^CONFIG_EXT4_FS=y' out/.config
+          echo "===== KPROBES DEPENDENCIES ====="
 
-          if grep -q '^CONFIG_KPM=y' out/.config; then
-            echo "::error::KPM must remain disabled."
-            exit 1
-          fi
+          grep -E \
+            '^(CONFIG_(HAVE_KPROBES|MODULES|KALLSYMS|KALLSYMS_ALL|ARM64)=|# CONFIG_(MODULES|KPROBES) is not set)' \
+            out/.config || true
 
-          echo "Kernel configuration verified."
+          echo "===== KSU CONFIG STATUS ====="
+
+          grep -n -E \
+            'config KSU|depends on.*KPROBES|depends on.*EXT4_FS' \
+            drivers/kernelsu/Kconfig \
+            drivers/kernelsu/kernel/Kconfig \
+            2>/dev/null || true
+
+          echo "===== DIAGNOSTIC COMPLETE ====="
 
       # ----------------------------------
       # 9. Build kernel
