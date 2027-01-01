@@ -1,0 +1,88 @@
+name: Scarlet SDM660 - Source Audit (no build)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/source-audit.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      KERNEL_REPO: https://github.com/Atom-X-Devs/scarlet_xiaomi_sdm660.git
+      KERNEL_BRANCH: a13/dynamic
+      DEFCONFIG: vendor/wayne-oss-perf_defconfig
+
+    steps:
+      - name: Install audit dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git curl python3
+
+      - name: Verify and clone Scarlet source
+        run: |
+          set -euxo pipefail
+          git ls-remote --exit-code "$KERNEL_REPO" "refs/heads/$KERNEL_BRANCH"
+          git clone --depth=1 --single-branch -b "$KERNEL_BRANCH" "$KERNEL_REPO" kernel
+          cd kernel
+          echo "KERNEL_COMMIT=$(git rev-parse HEAD)" | tee ../audit.env
+          make kernelversion
+          test -f "arch/arm64/configs/$DEFCONFIG"
+
+      - name: Integrate SukiSU Nova builtin for inspection
+        working-directory: kernel
+        run: |
+          set -euxo pipefail
+          curl -fL --retry 3 --connect-timeout 20 \
+            "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" \
+            -o /tmp/sukisu-setup.sh
+          test -s /tmp/sukisu-setup.sh
+          bash /tmp/sukisu-setup.sh builtin
+          test -d drivers/kernelsu
+
+      - name: Audit actual hook APIs and source anchors
+        working-directory: kernel
+        run: |
+          set -u
+          mkdir -p ../audit
+          {
+            echo "===== SOURCE ====="
+            git log -1 --format='%H%n%s'
+            make kernelversion
+            echo "===== DEFCONFIG ====="
+            ls -l "arch/arm64/configs/$DEFCONFIG"
+            echo "===== SUKISU TREE ====="
+            git -C drivers/kernelsu status --short 2>/dev/null || true
+            find drivers/kernelsu -maxdepth 4 -type f \
+              \( -name '*.h' -o -name 'Kconfig' \) | sort | head -200
+            echo "===== HOOK DECLARATIONS / DEFINITIONS ====="
+            grep -RInE 'ksu_handle_|handle_.*(exec|faccess|stat|reboot)|manual.*hook' \
+              drivers/kernelsu/kernel drivers/kernelsu 2>/dev/null | head -300 || true
+            echo "===== EXEC SOURCE ANCHORS ====="
+            grep -nE 'do_execveat_common|__do_execve_file|SYSCALL_DEFINE.*execve' fs/exec.c
+            echo "===== OPEN SOURCE ANCHORS ====="
+            grep -n -A12 -B4 'SYSCALL_DEFINE3(faccessat' fs/open.c
+            echo "===== STAT SOURCE ANCHORS ====="
+            grep -n -A18 -B5 'SYSCALL_DEFINE.*newfstatat\|SYSCALL_DEFINE.*fstatat64' fs/stat.c
+            echo "===== REBOOT SOURCE ANCHORS ====="
+            grep -n -A24 -B5 'SYSCALL_DEFINE.*reboot' kernel/reboot.c
+            echo "===== CONFIG SYMBOLS ====="
+            grep -RInE 'config KSU|config KPM|KPROBES|KSU_HACK_ARM64_BRANCH_LINK|KSU_TAMPER_SYSCALL_TABLE' \
+              drivers/kernelsu/Kconfig drivers/kernelsu/kernel/Kconfig 2>/dev/null || true
+            echo "===== EXISTING KERNELSU PATCHES ====="
+            grep -RIn 'ksu_handle_' fs kernel include 2>/dev/null | head -200 || true
+          } | tee ../audit/source-audit.txt
+
+      - name: Upload source audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Scarlet-SukiSU-Source-Audit
+          path: audit/source-audit.txt
+          if-no-files-found: warn
+          retention-days: 14
