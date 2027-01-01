@@ -266,8 +266,7 @@ jobs:
             --enable KSU \
             --enable EXT4_FS \
             --disable KPM \
-            --disable KPROBES \
-            --disable KRETPROBES \
+            --disable KSU_SUSFS \
             --disable KSU_HACK_ARM64_BRANCH_LINK
 
           make O=out ARCH=arm64 olddefconfig
@@ -315,7 +314,7 @@ jobs:
             O=out \
             ARCH=arm64 \
             CC=clang-18 \
-            LLVM=1 \
+            LLVM=-18 \
             LLVM_IAS=1 \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
@@ -351,8 +350,7 @@ jobs:
             echo "Root: SukiSU Nova"
             echo "Hook: Manual Hooks"
             echo "KPM: Disabled"
-            echo "Kprobes: Disabled"
-            echo "Kretprobes: Disabled"
+            echo "SukiSU runtime Kprobes: Not used (builtin manual hooks)"
             echo "SUSFS: Not integrated"
             echo "Android: 13"
           } > artifacts/build-info.txt
