@@ -171,129 +171,82 @@ jobs:
       - name: Apply SukiSU Manual Hooks
         working-directory: kernel
         run: |
-          set -e
+          set -euo pipefail
 
           python3 <<'PY'
           from pathlib import Path
 
-          def patch_once(filename, old, new, description):
-              path = Path(filename)
-              data = path.read_text()
-
-              if new in data:
-                  print("Already patched:", description)
+          def inject_once(path, anchor, hook, label):
+              p = Path(path)
+              data = p.read_text()
+              if hook.strip() in data:
+                  print("Already patched:", label)
                   return
-
-              count = data.count(old)
-
+              count = data.count(anchor)
               if count != 1:
-                  raise RuntimeError(
-                      f"{description}: expected one anchor, found {count}"
-                  )
+                  raise RuntimeError(f"{label}: expected one exact source anchor, found {count}")
+              p.write_text(data.replace(anchor, anchor + hook, 1))
+              print("Patched:", label)
 
-              path.write_text(data.replace(old, new, 1))
-              print("Patched:", description)
-
-          # EXECVE hook: kernel 4.19 source uses __do_execve_file.
-          patch_once(
+          inject_once(
               "fs/exec.c",
-              """\
-          static int __do_execve_file(int fd, struct filename *filename,
-                      struct user_arg_ptr argv,
-                      struct user_arg_ptr envp,
-                      int flags, struct file *file)
+              """static int do_execveat_common(int fd, struct filename *filename,
+          \t\t\t      struct user_arg_ptr argv,
+          \t\t\t      struct user_arg_ptr envp,
+          \t\t\t      int flags)
           {
           """,
-              """\
-          static int __do_execve_file(int fd, struct filename *filename,
-                      struct user_arg_ptr argv,
-                      struct user_arg_ptr envp,
-                      int flags, struct file *file)
-          {
-          #ifdef CONFIG_KSU
-              extern int ksu_handle_execveat(int *, struct filename **,
-                  void *, void *, int *);
-              ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
+              """#ifdef CONFIG_KSU
+          \textern int ksu_handle_execveat(int *, struct filename **, void *, void *, int *);
+          \tksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
           #endif
           """,
-              "execve"
+              "execveat"
           )
 
-          # FACCESSAT hook: 4.19 implementation.
-          patch_once(
+          inject_once(
               "fs/open.c",
-              """\
-          SYSCALL_DEFINE3(faccessat, int, dfd, const char __user *, filename, int, mode)
+              """SYSCALL_DEFINE3(faccessat, int, dfd, const char __user *, filename, int, mode)
           {
-          \treturn do_faccessat(dfd, filename, mode);
-          }
           """,
-              """\
-          SYSCALL_DEFINE3(faccessat, int, dfd, const char __user *, filename, int, mode)
-          {
-          #ifdef CONFIG_KSU
-              extern int ksu_handle_faccessat(int *,
-                  const char __user **, int *, int *);
-              ksu_handle_faccessat(&dfd, &filename, &mode, NULL);
+              """#ifdef CONFIG_KSU
+          \textern int ksu_handle_faccessat(int *, const char __user **, int *, int *);
+          \tksu_handle_faccessat(&dfd, &filename, &mode, NULL);
           #endif
-          \treturn do_faccessat(dfd, filename, mode);
-          }
           """,
               "faccessat"
           )
 
-          # NEWFSTATAT hook.
-          patch_once(
+          inject_once(
               "fs/stat.c",
-              """\
+              """SYSCALL_DEFINE4(newfstatat, int, dfd, const char __user *, filename,
+          \t\tstruct stat __user *, statbuf, int, flag)
           {
-          \tstruct kstat stat;
-          \tint error;
-
-          \terror = vfs_fstatat(dfd, filename, &stat, flag);
           """,
-              """\
-          {
-          \tstruct kstat stat;
-          \tint error;
-
-          #ifdef CONFIG_KSU
-              extern int ksu_handle_stat(int *,
-                  const char __user **, int *);
-              ksu_handle_stat(&dfd, &filename, &flag);
+              """#ifdef CONFIG_KSU
+          \textern int ksu_handle_stat(int *, const char __user **, int *);
+          \tksu_handle_stat(&dfd, &filename, &flag);
           #endif
-
-          \terror = vfs_fstatat(dfd, filename, &stat, flag);
           """,
               "newfstatat"
           )
 
-          # REBOOT hook.
-          patch_once(
+          inject_once(
               "kernel/reboot.c",
-              """\
-          \tint ret = 0;
-          \t/* We only trust the superuser with rebooting the system. */
+              """SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
+          \t\tvoid __user *, arg)
+          {
           """,
-              """\
-          \tint ret = 0;
-
-          #if defined(CONFIG_KSU) && !defined(CONFIG_KSU_KPROBES_KSUD)
-              extern int ksu_handle_sys_reboot(int, int,
-                  unsigned int, void __user **);
-              ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
+              """#if defined(CONFIG_KSU) && !defined(CONFIG_KSU_KPROBES_KSUD)
+          \textern int ksu_handle_sys_reboot(int, int, unsigned int, void __user **);
+          \tksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
           #endif
-
-          \t/* We only trust the superuser with rebooting the system. */
           """,
               "sys_reboot"
           )
-
-          print("All required manual hooks applied.")
           PY
 
-          echo "===== VERIFY HOOKS ====="
-
+          echo "===== VERIFY MANUAL HOOKS ====="
           grep -n 'ksu_handle_execveat' fs/exec.c
           grep -n 'ksu_handle_faccessat' fs/open.c
           grep -n 'ksu_handle_stat' fs/stat.c
@@ -322,7 +275,7 @@ jobs:
           echo "===== FINAL CONFIG ====="
 
           grep -E \
-            '^(CONFIG_(KSU|EXT4_FS|KPM|KPROBES|KRETPROBES|KSU_HACK_ARM64_BRANCH_LINK)=|# CONFIG_(KSU|KPM|KPROBES|KRETPROBES|KSU_HACK_ARM64_BRANCH_LINK) is not set)' \
+            '^(CONFIG_(KSU|EXT4_FS|KPM|KSU_SUSFS|KPROBES|KSU_HACK_ARM64_BRANCH_LINK)=|# CONFIG_(KSU|KPM|KSU_SUSFS|KSU_HACK_ARM64_BRANCH_LINK) is not set)' \
             out/.config || true
 
           grep -q '^CONFIG_KSU=y' out/.config
@@ -333,12 +286,12 @@ jobs:
             exit 1
           fi
 
-          if grep -q '^CONFIG_KPROBES=y' out/.config; then
-            echo "::error::Kprobes unexpectedly enabled."
+          if grep -q '^CONFIG_KSU_SUSFS=y' out/.config; then
+            echo "::error::KSU_SUSFS must be disabled for the selected 4.19 hook signatures."
             exit 1
           fi
 
-          echo "Manual Hooks configuration verified."
+          echo "Builtin manual-hook configuration verified. Kprobes may remain enabled in the base kernel; SukiSU builtin does not register Kprobes."
 
       # =====================================
       # 10. Build kernel
@@ -352,7 +305,7 @@ jobs:
           export SUBARCH=arm64
 
           export CC=clang-18
-          export LLVM=1
+          export LLVM=-18
           export LLVM_IAS=1
 
           export CROSS_COMPILE=aarch64-linux-gnu-
